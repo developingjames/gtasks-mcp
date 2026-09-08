@@ -289,9 +289,30 @@ async function loadCredentialsAndRunServer() {
     process.exit(1);
   }
 
+  const keyfilePath = path.join(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "../gcp-oauth.keys.json",
+  );
+  const keys = JSON.parse(fs.readFileSync(keyfilePath, "utf-8"));
+  const { client_id, client_secret, redirect_uris } =
+    keys.installed ?? keys.web;
+
   const credentials = JSON.parse(fs.readFileSync(credentialsPath, "utf-8"));
-  const auth = new google.auth.OAuth2();
+  const auth = new google.auth.OAuth2(
+    client_id,
+    client_secret,
+    redirect_uris?.[0],
+  );
   auth.setCredentials(credentials);
+  // Without client_id/client_secret above, googleapis can't call the token
+  // endpoint to refresh an expired access_token — every server start after
+  // the ~1hr access_token TTL lapsed would fail even with a valid
+  // refresh_token on disk. Persist refreshed tokens so future starts reuse
+  // them instead of needing a fresh browser auth.
+  auth.on("tokens", (tokens) => {
+    const merged = { ...credentials, ...tokens };
+    fs.writeFileSync(credentialsPath, JSON.stringify(merged));
+  });
   google.options({ auth });
 
   const transport = new StdioServerTransport();
